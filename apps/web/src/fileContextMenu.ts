@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 
 import { contextMenuSourceOf } from "./contextMenuSource";
+import { isAbsolutePath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { joinDiffFilePath, resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
   revealInFileExplorerLabelForKind,
@@ -45,6 +46,19 @@ export interface FileContextMenuTarget {
   readonly workspaceRoot: string | undefined;
   readonly repositoryRoot?: string | undefined;
   readonly isDirectory?: boolean;
+}
+
+export function fileContextMenuTargetForAbsolutePath(environmentId: EnvironmentId, path: string) {
+  if (!isAbsolutePath(path)) return null;
+  // A preview can be outside the workspace. Resolve its filename against its own parent.
+  const separator = isWindowsAbsolutePath(path)
+    ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+    : path.lastIndexOf("/");
+  return {
+    environmentId,
+    filePath: path.slice(separator + 1),
+    workspaceRoot: path.slice(0, separator + 1),
+  };
 }
 
 function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): string | null {
@@ -110,19 +124,25 @@ function buildFileContextMenuItems(input: {
   return items;
 }
 
-export function useFileContextMenu(environmentId: EnvironmentId | null) {
-  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+export function useFileOpenEnvironment(environmentId: EnvironmentId | null) {
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const resolve = useMessages();
-
   const remoteOpen = useRemoteOpenResolution(environmentId);
-  const remoteCapableEditors = useRemoteCapableEditors();
   const mode = environmentId !== null && remoteOpen.isResolved ? remoteOpen.state.mode : null;
   // Shell actions run on the server host, which is the viewer's machine only in local-exec.
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isLocalExec = mode === "local-exec" && canOperateHost;
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
+  const canOpenDefault =
+    isLocalExec && serverConfig?.availableEditors.includes("file-manager") === true;
+  return { mode, isLocalExec, remoteHost, serverConfig, canOpenDefault };
+}
 
+export function useFileContextMenu(environmentId: EnvironmentId | null) {
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const resolve = useMessages();
+  const { mode, isLocalExec, remoteHost, serverConfig, canOpenDefault } =
+    useFileOpenEnvironment(environmentId);
+  const remoteCapableEditors = useRemoteCapableEditors();
   const availableEditors = isLocalExec
     ? (serverConfig?.availableEditors ?? [])
     : mode === "remote-links"
@@ -138,7 +158,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
           ? revealInFileExplorerLabelForOs(serverConfig.environment.platform.os, resolve)
           : revealInFileExplorerLabelForKind(serverConfig.shellRevealInFileManagerKind, resolve)
         : undefined,
-    canOpenDefault: isLocalExec && availableEditors.includes("file-manager"),
+    canOpenDefault,
     editorIds: availableEditors,
   };
   const editorIcons = useEditorMenuIcons(availableEditors);

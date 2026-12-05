@@ -4,8 +4,52 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+
+const openInEditor = vi.hoisted(() => vi.fn());
+vi.mock(import("~/fileContextMenu"), async (original) => ({
+  ...(await original()),
+  useFileOpenEnvironment: () => ({ canOpenDefault: true }) as never,
+}));
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => openInEditor) as never,
+}));
 
 describe("ExpandedImageDialog", () => {
+  it("opens the displayed video by its host path", async () => {
+    openInEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+    const environmentId = EnvironmentId.make("local");
+    const threadId = ThreadId.make("thread");
+    const path = "/clips/take 2.mp4";
+    const item = { type: "video" as const, name: "take 2.mp4", src: null };
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{
+          index: 0,
+          images: [
+            {
+              ...item,
+              actionsSource: {
+                kind: "video",
+                name: item.name,
+                src: null,
+                reference: { kind: "file", path },
+                asset: { environmentId, resource: { _tag: "media-file", path, threadId } },
+              },
+            },
+          ],
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+    expect(openInEditor).toHaveBeenCalledWith({
+      environmentId,
+      input: { cwd: path, editor: "file-manager" },
+    });
+  });
   it("Enter saves after using the canvas following a toolbar click", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 64;

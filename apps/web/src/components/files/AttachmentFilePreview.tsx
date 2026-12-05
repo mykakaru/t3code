@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { OpenVideoFileAction } from "./OpenVideoFileAction";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
@@ -41,7 +42,7 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
-import { useFileContextMenu } from "~/fileContextMenu";
+import { fileContextMenuTargetForAbsolutePath, useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -159,20 +160,13 @@ export function AttachmentFilePreview(props: {
   const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
   // Files read from the host can be shown in its file manager when that host is this machine.
   const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
-  const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
+  const hostTarget =
+    hostPath && props.asset
+      ? fileContextMenuTargetForAbsolutePath(props.asset.environmentId, hostPath)
+      : null;
+  const revealLabel = hostTarget ? fileContextMenu.capabilities.revealLabel : undefined;
   const reveal = () => {
-    if (!hostPath || !props.asset) return;
-    // The resolver needs a root to accept an absolute path, so split off the parent folder.
-    // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
-    const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
-    const separator = windows
-      ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
-      : hostPath.lastIndexOf("/");
-    void fileContextMenu.activate("reveal-in-folder", {
-      environmentId: props.asset.environmentId,
-      filePath: hostPath.slice(separator + 1),
-      workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
-    });
+    if (hostTarget) void fileContextMenu.activate("reveal-in-folder", hostTarget);
   };
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
@@ -569,6 +563,9 @@ export function AttachmentFilePreview(props: {
         >
           {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
         </FileSurfaceAction>
+      ) : null}
+      {kind === "video" && hostPath && props.asset ? (
+        <OpenVideoFileAction environmentId={props.asset.environmentId} path={hostPath} />
       ) : null}
       {revealLabel && !embedded ? (
         <FileSurfaceAction label={revealLabel} onPress={reveal}>

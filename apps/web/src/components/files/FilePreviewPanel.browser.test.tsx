@@ -52,10 +52,14 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
+  const config = Atom.make({ availableEditors: ["file-manager"] });
   const noConfig = Atom.make(null);
   return {
     ...actual,
-    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => noConfig) as never },
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((id: string) => (id === "local-video" ? config : noConfig)) as never,
+    },
   };
 });
 vi.mock(import("~/remoteOpen"), async (original) => ({
@@ -240,7 +244,7 @@ function filePreview(
 ) {
   return (
     <FilePreviewPanel
-      environmentId={environmentId}
+      environmentId={thread.environmentId}
       cwd="/workspace"
       projectName="Project"
       relativePath={relativePath}
@@ -271,6 +275,18 @@ function documentPreview(workspaceMutationId: string, fileRevision: string) {
   };
   return filePreview("report.docx", workspaceMutationId);
 }
+
+it("opens a video outside the workspace from the file toolbar", async () => {
+  using _settings = setup();
+  const path = "/recordings/shot 1.mp4";
+  const local = { ...threadRef, environmentId: EnvironmentId.make("local-video") };
+  await using screen = await render(filePreview(path, null, null, local));
+  await userEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+  expect(state.writeFile).toHaveBeenCalledWith({
+    environmentId: local.environmentId,
+    input: { cwd: path, editor: "file-manager" },
+  });
+});
 
 function deepActiveElement() {
   let active = document.activeElement;

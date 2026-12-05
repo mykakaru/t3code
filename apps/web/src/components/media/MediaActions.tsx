@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import {
   formatFilePathForClipboard,
+  isLocalMediaFilePath,
   type MediaActionId,
 } from "@t3tools/client-runtime/media-actions";
 import {
@@ -26,6 +27,9 @@ import { useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
+import { useFileOpenEnvironment } from "../../fileContextMenu";
+import { shellEnvironment } from "../../state/shell";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
@@ -68,6 +72,18 @@ export function useMediaActions(source: MediaActionSource) {
     (source.asset.resource._tag === "workspace-file" || source.asset.resource._tag === "media-file")
       ? source.asset.environmentId
       : null;
+  const { canOpenDefault } = useFileOpenEnvironment(hostEnvironmentId);
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const path = source.reference?.kind === "file" ? source.reference.path : null;
+  const canOpenInDefaultApp = canOpenDefault && path !== null && isLocalMediaFilePath(path);
+  const openInDefaultApp = async () => {
+    if (!canOpenInDefaultApp || hostEnvironmentId === null || path === null) return;
+    const result = await openInEditor({
+      environmentId: hostEnvironmentId,
+      input: { cwd: path, editor: "file-manager" },
+    });
+    if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  };
   const fileSession = useEnvironmentQuery(
     hostEnvironmentId === null ? null : environmentSession.sessionStateAtom(hostEnvironmentId),
   );
@@ -126,7 +142,15 @@ export function useMediaActions(source: MediaActionSource) {
         : null;
     return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
   };
-  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
+  return {
+    save,
+    copyImage,
+    readAttachmentFile,
+    canReadMedia,
+    assertCanReadMedia,
+    canOpenInDefaultApp,
+    openInDefaultApp,
+  };
 }
 
 export function MediaActions({
@@ -138,7 +162,14 @@ export function MediaActions({
   children: ReactElement;
   showTooltip?: boolean;
 }) {
-  const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
+  const {
+    save,
+    copyImage,
+    canReadMedia,
+    assertCanReadMedia,
+    canOpenInDefaultApp,
+    openInDefaultApp,
+  } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
@@ -172,6 +203,8 @@ export function MediaActions({
           label: m(msg("Open in file viewer")),
           disabled: !canReadMedia,
         });
+      if (canOpenInDefaultApp)
+        items.push({ id: "open-default-app", label: m(msg("Open in default app")) });
       items.push({
         id: "save",
         label: isImage ? m(msg("Save image")) : m(msg("Save video")),
@@ -231,6 +264,9 @@ export function MediaActions({
       } else if (action === "open-file") {
         assertCanReadMedia();
         source.onOpenFile?.();
+      } else if (action === "open-default-app") {
+        failureTitle = m(msg("Could not open in default app"));
+        await openInDefaultApp();
       } else if (action === "save" || action === "copy-image") {
         progressToast = toastManager.add({
           type: "loading",

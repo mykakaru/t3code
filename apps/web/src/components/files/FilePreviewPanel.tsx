@@ -71,6 +71,7 @@ import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
+import { OpenVideoFileAction } from "./OpenVideoFileAction";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -1806,6 +1807,9 @@ function FilePreviewPanelContent({
             >
               <Globe2 className="size-3.5" />
             </FileSurfaceAction>
+          ) : null}
+          {isVideo && !isFolder && absolutePath ? (
+            <OpenVideoFileAction environmentId={environmentId} path={absolutePath} />
           ) : null}
           {handleSave ? (
             <FileSurfaceAction label={gt`Save file`} onPress={handleSave}>

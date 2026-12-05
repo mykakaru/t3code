@@ -1,4 +1,10 @@
-import { EnvironmentId, ThreadId, type AuthSessionState } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  ThreadId,
+  type AuthSessionState,
+} from "@t3tools/contracts";
+import type { RemoteOpenResolution } from "../../remoteOpen";
 import { AsyncResult } from "effect/reactivity";
 import { createElement, isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -10,6 +16,9 @@ const state = vi.hoisted(() => ({
   png: vi.fn(),
   showMenu: vi.fn(),
   openFile: vi.fn(),
+  openInEditor: vi.fn(),
+  remoteOpen: { isResolved: true, state: { mode: "local-exec" } } as RemoteOpenResolution,
+  availableEditors: [] as string[],
   clipboard: vi.fn(),
   copyText: vi.fn(),
   menuFinished: null as (() => void) | null,
@@ -26,8 +35,18 @@ vi.mock("../../localApi", () => ({
   readLocalApi: () => ({ contextMenu: { show: state.showMenu } }),
 }));
 vi.mock("../../state/assets", () => ({ assetEnvironment: { createUrl: {} } }));
+vi.mock("../../remoteOpen", () => ({ useRemoteOpenResolution: () => state.remoteOpen }));
+vi.mock("../../editorMenuIcons", () => ({ useEditorMenuIcons: vi.fn() }));
+vi.mock("../../state/shell", () => ({ shellEnvironment: { openInEditor: {} } }));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: { configValueAtom: () => ({ availableEditors: state.availableEditors }) },
+}));
+vi.mock("@effect/atom-react", () => ({ useAtomValue: (value: unknown) => value }));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));
 vi.mock("../../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
 vi.mock("../../state/session", () => ({
+  useEnvironmentScope: (id: string, scope: typeof AuthOrchestrationOperateScope) =>
+    state.sessions.get(id)?.scopes?.includes(scope) === true,
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
   readPreparedConnection: () => ({ httpBaseUrl: "https://host.test" }),
 }));
@@ -113,6 +132,9 @@ beforeEach(() => {
   state.png.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   state.showMenu.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
+  state.openInEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.remoteOpen = { isResolved: true, state: { mode: "local-exec" } };
+  state.availableEditors = ["file-manager"];
   state.copyText.mockReset().mockResolvedValue(true);
   state.menuFinished = null;
   class TestClipboardItem {
@@ -126,6 +148,66 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+const videoPath = "/outside/shot 1.mp4";
+const video: MediaActionSource = {
+  kind: "video",
+  name: "shot 1.mp4",
+  src: null,
+  reference: { kind: "file", path: videoPath },
+  asset: { environmentId, resource: { _tag: "media-file", threadId, path: videoPath } },
+};
+
+it("opens a local video in the default app from its media menu", async () => {
+  state.sessions.set(environmentId, {
+    authenticated: true,
+    scopes: [AuthOrchestrationOperateScope],
+  });
+  state.showMenu.mockResolvedValue("open-default-app");
+  openMenu(video);
+  expect(state.showMenu.mock.calls[0]?.[0]).toContainEqual({
+    id: "open-default-app",
+    label: "Open in default app",
+  });
+  await vi.waitFor(() =>
+    expect(state.openInEditor).toHaveBeenCalledWith({
+      environmentId,
+      input: { cwd: videoPath, editor: "file-manager" },
+    }),
+  );
+});
+
+it.each(["remote", "unresolved", "no scope", "no handler", "URL", "blob", "attachment"] as const)(
+  "omits and blocks the default app action for %s",
+  async (reason) => {
+    if (reason !== "no scope")
+      state.sessions.set(environmentId, {
+        authenticated: true,
+        scopes: [AuthOrchestrationOperateScope],
+      });
+    if (reason === "remote")
+      state.remoteOpen = { isResolved: true, state: { mode: "remote-unavailable" } };
+    if (reason === "unresolved") state.remoteOpen = { ...state.remoteOpen, isResolved: false };
+    if (reason === "no handler") state.availableEditors = [];
+    const source: MediaActionSource =
+      reason === "URL"
+        ? { ...video, reference: { kind: "url", url: "https://example.com/shot.mp4" } }
+        : reason === "blob"
+          ? { kind: "video", name: "shot.mp4", src: "blob:video" }
+          : reason === "attachment"
+            ? {
+                ...video,
+                asset: { environmentId, resource: { _tag: "attachment", attachmentId: "shot" } },
+              }
+            : video;
+    openMenu(source);
+    expect(state.showMenu.mock.calls[0]?.[0]).not.toContainEqual(
+      expect.objectContaining({ id: "open-default-app" }),
+    );
+    await useMediaActions(source).openInDefaultApp();
+    expect(state.openInEditor).not.toHaveBeenCalled();
+  },
+);
 
 it("saves the original image and copies the decoded preview", async () => {
   const { save, copyImage } = useMediaActions({

@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  ExternalLinkIcon,
   ImageIcon,
   MessageSquarePlusIcon,
   PencilIcon,
@@ -41,6 +42,9 @@ import { registerThreadOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { m } from "../../i18n/messages";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -77,6 +81,38 @@ function AttachPreviewFileButton(props: {
       label={label}
     >
       <MessageSquarePlusIcon className="size-3" aria-hidden="true" />
+    </SharedTooltipTrigger>
+  );
+}
+
+function OpenVideoInDefaultAppButton({ source }: { source: MediaActionSource }) {
+  const gt = useGT();
+  const { canOpenInDefaultApp, openInDefaultApp } = useMediaActions(source);
+  if (!canOpenInDefaultApp) return null;
+  const label = gt`Open in default app`;
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          aria-label={label}
+          size="icon-micro"
+          variant="overlay"
+          onClick={() => {
+            void openInDefaultApp().catch((error: unknown) => {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt`Could not open in default app`,
+                  description: thrownErrorMessage(error, m) ?? gt`The media action failed.`,
+                }),
+              );
+            });
+          }}
+        />
+      }
+    >
+      <ExternalLinkIcon className="size-3" aria-hidden="true" />
     </SharedTooltipTrigger>
   );
 }
@@ -424,6 +460,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   <PencilIcon className="size-3" aria-hidden="true" />
                 </SharedTooltipTrigger>
               ) : null}
+              {isVideo ? <OpenVideoInDefaultAppButton source={actionsSource} /> : null}
               {onAttachFile ? (
                 <AttachPreviewFileButton
                   source={actionsSource}
